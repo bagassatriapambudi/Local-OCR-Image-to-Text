@@ -930,35 +930,28 @@
 	</div>
 {/if}
 
-<div class="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 {items.length === 0 ? 'sm:py-10' : ''}">
+<div class="mx-auto w-full max-w-7xl px-4 sm:px-6 {items.length === 0 ? 'py-6 sm:py-10' : 'py-4 sm:py-5'}">
 	<!-- Header -->
-	<header class={items.length === 0 ? 'mb-8 text-center' : 'mb-4 flex flex-wrap items-baseline justify-between gap-2'}>
-		<div>
-			<h1
-				class="font-bold tracking-tight text-slate-900 {items.length === 0
-					? 'text-3xl sm:text-4xl'
-					: 'text-xl'}"
-			>
+	{#if items.length === 0}
+		<header class="mb-8 text-center">
+			<h1 class="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
 				Local OCR
 				<span class="font-normal text-slate-400">·</span>
-				<span class={items.length === 0 ? 'text-indigo-600' : 'text-lg font-semibold text-slate-600'}>
-					Image to Text
-				</span>
+				<span class="text-indigo-600">Image to Text</span>
 			</h1>
-			{#if items.length === 0}
-				<p class="mx-auto mt-2.5 max-w-xl text-sm leading-relaxed text-balance text-slate-600">
-					Turn screenshots, receipts, photos, and scanned PDFs into clean editable text right in
-					your browser. Everything runs locally — your files never leave your device.
-				</p>
-			{/if}
-		</div>
-		{#if items.length > 0}
+			<p class="mx-auto mt-2.5 max-w-xl text-sm leading-relaxed text-balance text-slate-600">
+				Turn screenshots, receipts, photos, and scanned PDFs into clean editable text right in
+				your browser. Everything runs locally — your files never leave your device.
+			</p>
+		</header>
+	{:else}
+		<div class="mb-3 flex justify-end">
 			<p class="text-[11px] font-medium text-slate-500">
 				100% browser-side · Press <kbd class="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[10px]">Ctrl+V</kbd> to paste ·
 				<kbd class="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[10px]">Ctrl+Enter</kbd> to scan
 			</p>
-		{/if}
-	</header>
+		</div>
+	{/if}
 
 	<!-- Inline Error Banner -->
 	{#if errorMessage}
