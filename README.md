@@ -2,6 +2,8 @@
 
 A fast, privacy-first OCR (Optical Character Recognition) web app that extracts editable text from images, screenshots, receipts, camera captures, and multi-page PDFs directly inside your browser. Powered by WebAssembly and Web Workers — **your files never leave your device.**
 
+**Live Demo:** [https://localocrimagetotext.netlify.app/](https://localocrimagetotext.netlify.app/) 
+
 ## Features
 
 ### Flexible Input & Batch Queue
