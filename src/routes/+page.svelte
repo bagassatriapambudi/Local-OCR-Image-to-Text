@@ -944,13 +944,6 @@
 				your browser. Everything runs locally — your files never leave your device.
 			</p>
 		</header>
-	{:else}
-		<div class="mb-3 flex justify-end">
-			<p class="text-[11px] font-medium text-slate-500">
-				100% browser-side · Press <kbd class="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[10px]">Ctrl+V</kbd> to paste ·
-				<kbd class="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[10px]">Ctrl+Enter</kbd> to scan
-			</p>
-		</div>
 	{/if}
 
 	<!-- Inline Error Banner -->
