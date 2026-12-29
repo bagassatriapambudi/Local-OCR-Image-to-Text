@@ -92,7 +92,7 @@ src/
 
 ```bash
 # Clone the repository
-git clone [https://github.com/bgst-p/Local-OCR-Image-to-Text.git](https://github.com/bgst-p/Local-OCR-Image-to-Text.git)
+git clone https://github.com/bagassatriapambudi/Local-OCR-Image-to-Text.git
 cd Local-OCR-Image-to-Text
 
 # Install dependencies
