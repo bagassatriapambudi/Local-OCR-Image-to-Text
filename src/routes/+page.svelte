@@ -48,7 +48,6 @@
 	type ControlTab = 'enhance' | 'engine';
 	type ResultTab = 'editor' | 'cleanup' | 'entities';
 	type ExportScope = 'current' | 'batch';
-	type MobileView = 'preview' | 'result';
 	type RotationDeg = 0 | 90 | 180 | 270;
 
 	const MAX_HISTORY = 40;
@@ -87,7 +86,6 @@
 	let controlTab = $state<ControlTab>('enhance');
 	let resultTab = $state<ResultTab>('editor');
 	let exportScope = $state<ExportScope>('current');
-	let mobileView = $state<MobileView>('preview');
 	let showAdvancedControls = $state(true);
 	let showMoreFormats = $state(false);
 	let showBoxes = $state(true);
@@ -273,7 +271,6 @@
 	async function openControlsTab(tab: ControlTab) {
 		controlTab = tab;
 		showAdvancedControls = true;
-		mobileView = 'preview';
 		await tick();
 		controlsSectionEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 	}
@@ -599,7 +596,6 @@
 		showMoreFormats = false;
 		controlTab = 'enhance';
 		resultTab = 'editor';
-		mobileView = 'preview';
 		manualEditId = null;
 		findQuery = '';
 		replaceQuery = '';
@@ -723,7 +719,6 @@
 		isBusy = true;
 		stopRequested = false;
 		errorMessage = null;
-		mobileView = 'result';
 		const target = activeItem;
 		try {
 			const ok = await runSingleItem(target);
@@ -745,7 +740,6 @@
 		isBusy = true;
 		stopRequested = false;
 		errorMessage = null;
-		mobileView = 'result';
 		let succeeded = 0;
 
 		try {
@@ -1412,42 +1406,11 @@
 				</div>
 			{/if}
 
-			<!-- Mobile View Switcher (< lg only) -->
-			<div class="grid grid-cols-2 gap-1 rounded-xl bg-slate-200/70 p-1 lg:hidden">
-				<button
-					type="button"
-					onclick={() => (mobileView = 'preview')}
-					class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition {mobileView ===
-					'preview'
-						? 'bg-white text-slate-900 shadow-xs'
-						: 'text-slate-600'}"
-				>
-					Image Preview
-				</button>
-				<button
-					type="button"
-					onclick={() => (mobileView = 'result')}
-					class="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition {mobileView ===
-					'result'
-						? 'bg-white text-slate-900 shadow-xs'
-						: 'text-slate-600'}"
-				>
-					<span>Text Result</span>
-					{#if activeItem?.status === 'done'}
-						<span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
-					{:else if activeItem?.status === 'processing'}
-						<span class="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600"></span>
-					{/if}
-				</button>
-			</div>
-
 			<!-- Main Side-by-Side Workspace -->
 			{#if activeItem}
 				<div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
 					<!-- Left Column: Image Preview + Quick Enhance Bar + Collapsible Settings -->
-					<div
-						class="space-y-3 lg:col-span-6 {mobileView === 'preview' ? 'block' : 'hidden'} lg:block"
-					>
+					<div class="space-y-3 lg:col-span-6">
 						<section class="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4">
 							<!-- Top Preview Toolbar -->
 							<div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -1914,9 +1877,7 @@
 					</div>
 
 					<!-- Right Column: Result Editor, Cleanup, Entities & Integrated Export Footer -->
-					<div
-						class="lg:col-span-6 {mobileView === 'result' ? 'block' : 'hidden'} lg:block"
-					>
+					<div class="lg:col-span-6">
 						<section class="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4">
 							<!-- Result Toolbar -->
 							<div
