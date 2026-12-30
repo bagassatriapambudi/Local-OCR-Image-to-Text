@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import CameraModal from '../lib/components/CameraModal.svelte';
@@ -303,6 +303,10 @@
 		}
 	}
 
+	onMount(() => {
+		showAdvancedControls = window.matchMedia('(min-width: 1024px)').matches;
+	});
+
 	onDestroy(() => {
 		if (toastTimer) clearTimeout(toastTimer);
 		if (copiedTimer) clearTimeout(copiedTimer);
@@ -592,7 +596,7 @@
 		activeId = null;
 		cropMode = false;
 		showOriginal = false;
-		showAdvancedControls = false;
+		showAdvancedControls = window.matchMedia('(min-width: 1024px)').matches;
 		showMoreFormats = false;
 		controlTab = 'enhance';
 		resultTab = 'editor';
@@ -1213,9 +1217,10 @@
 						type="button"
 						onclick={() => void openControlsTab('engine')}
 						title="Click to change OCR language & scan layout"
-						class="cursor-pointer rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 transition hover:bg-indigo-50 hover:text-indigo-700"
+						class="inline-flex cursor-pointer items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
 					>
-						{selectedLangs.join(' + ').toUpperCase()}
+						<span>{selectedLangs.join(' + ').toUpperCase()}</span>
+						<span aria-hidden="true" class="text-[10px] text-slate-400">▾</span>
 					</button>
 
 					{#if items.length > 1}
@@ -1533,7 +1538,7 @@
 									{/each}
 								</div>
 
-								<div class="flex items-center gap-1">
+								<div class="flex flex-wrap items-center gap-1.5">
 									<button
 										type="button"
 										title="Rotate left 90°"
@@ -1552,6 +1557,42 @@
 									>
 										↻ 90°
 									</button>
+
+									<span class="hidden h-4 w-px bg-slate-200 sm:block" aria-hidden="true"></span>
+
+									<button
+										type="button"
+										aria-expanded={showAdvancedControls}
+										aria-controls="advanced-controls-panel"
+										onclick={() => void openControlsTab(controlTab)}
+										class="inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition {showAdvancedControls ||
+										settingsModified
+											? 'border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+											: 'border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700'}"
+									>
+										<svg
+											xmlns="http://www.w3.org/2000/svg"
+											viewBox="0 0 24 24"
+											fill="none"
+											stroke="currentColor"
+											stroke-width="2"
+											stroke-linecap="round"
+											stroke-linejoin="round"
+											class="h-3.5 w-3.5"
+											aria-hidden="true"
+										>
+											<line x1="4" x2="4" y1="21" y2="14" />
+											<line x1="4" x2="4" y1="10" y2="3" />
+											<line x1="12" x2="12" y1="21" y2="12" />
+											<line x1="12" x2="12" y1="8" y2="3" />
+											<line x1="20" x2="20" y1="21" y2="16" />
+											<line x1="20" x2="20" y1="12" y2="3" />
+											<line x1="2" x2="6" y1="14" y2="14" />
+											<line x1="10" x2="14" y1="8" y2="8" />
+											<line x1="18" x2="22" y1="16" y2="16" />
+										</svg>
+										<span>Adjust &amp; Lang</span>
+									</button>
 								</div>
 							</div>
 						</section>
@@ -1559,49 +1600,90 @@
 						<!-- Collapsible Fine Enhance & Engine Settings Card -->
 						<section
 							bind:this={controlsSectionEl}
-							class="rounded-2xl border border-slate-200 bg-white shadow-xs"
+							class="overflow-hidden rounded-2xl border transition {showAdvancedControls
+								? 'border-slate-200 bg-white shadow-xs'
+								: 'border-indigo-200/80 bg-white shadow-xs hover:border-indigo-300'}"
 						>
 							<button
 								type="button"
 								aria-expanded={showAdvancedControls}
+								aria-controls="advanced-controls-panel"
 								onclick={() => (showAdvancedControls = !showAdvancedControls)}
-								class="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left"
+								class="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition {showAdvancedControls
+									? 'hover:bg-slate-50/70'
+									: 'bg-indigo-50/30 hover:bg-indigo-50/60'}"
 							>
-								<div class="flex min-w-0 flex-wrap items-center gap-2">
-									<span class="text-xs font-bold text-slate-800">
-										More Adjustments &amp; Language
-									</span>
-									{#if settingsModified}
-										<span
-											class="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20"
+								<div class="flex min-w-0 items-center gap-3">
+									<span
+										class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-600/15"
+									>
+										<svg
+											xmlns="http://www.w3.org/2000/svg"
+											viewBox="0 0 24 24"
+											fill="none"
+											stroke="currentColor"
+											stroke-width="2"
+											stroke-linecap="round"
+											stroke-linejoin="round"
+											class="h-4 w-4"
+											aria-hidden="true"
 										>
-											Enhanced
-										</span>
-									{/if}
-									<span class="truncate text-[11px] text-slate-500">
-										{activePresetLabel} · {settings.rotationDeg}° · {settings.scale}× ·
-										{selectedLangs.join(' + ').toUpperCase()}
+											<line x1="4" x2="4" y1="21" y2="14" />
+											<line x1="4" x2="4" y1="10" y2="3" />
+											<line x1="12" x2="12" y1="21" y2="12" />
+											<line x1="12" x2="12" y1="8" y2="3" />
+											<line x1="20" x2="20" y1="21" y2="16" />
+											<line x1="20" x2="20" y1="12" y2="3" />
+											<line x1="2" x2="6" y1="14" y2="14" />
+											<line x1="10" x2="14" y1="8" y2="8" />
+											<line x1="18" x2="22" y1="16" y2="16" />
+										</svg>
 									</span>
+
+									<div class="min-w-0">
+										<div class="flex flex-wrap items-center gap-2">
+											<span class="text-sm font-bold text-slate-900">
+												More Adjustments &amp; Language
+											</span>
+											{#if settingsModified}
+												<span
+													class="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-700"
+												>
+													Enhanced
+												</span>
+											{/if}
+										</div>
+										<p class="mt-0.5 truncate text-[11px] text-slate-500">
+											{activePresetLabel} · {settings.rotationDeg}° · {settings.scale}× ·
+											{selectedLangs.join(' + ').toUpperCase()}
+										</p>
+									</div>
 								</div>
-								<svg
-									xmlns="http://www.w3.org/2000/svg"
-									viewBox="0 0 24 24"
-									fill="none"
-									stroke="currentColor"
-									stroke-width="2"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-									class="h-4 w-4 shrink-0 text-slate-400 transition-transform {showAdvancedControls
-										? 'rotate-180'
-										: ''}"
-									aria-hidden="true"
+
+								<span
+									class="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition {showAdvancedControls
+										? 'bg-slate-100 text-slate-600'
+										: 'bg-indigo-100/80 text-indigo-700'}"
 								>
-									<path d="m6 9 6 6 6-6" />
-								</svg>
+									<span>{showAdvancedControls ? 'Hide' : 'Show'}</span>
+									<svg
+										xmlns="http://www.w3.org/2000/svg"
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										class="h-3.5 w-3.5 transition-transform {showAdvancedControls ? 'rotate-180' : ''}"
+										aria-hidden="true"
+									>
+										<path d="m6 9 6 6 6-6" />
+									</svg>
+								</span>
 							</button>
 
 							{#if showAdvancedControls}
-								<div class="border-t border-slate-100 p-4 pt-3">
+								<div id="advanced-controls-panel" class="border-t border-slate-100 p-4 pt-3">
 									<div
 										class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3"
 									>
