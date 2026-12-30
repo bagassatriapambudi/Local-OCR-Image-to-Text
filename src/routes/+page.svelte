@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import CameraModal from '../lib/components/CameraModal.svelte';
@@ -48,6 +48,7 @@
 	type ControlTab = 'enhance' | 'engine';
 	type ResultTab = 'editor' | 'cleanup' | 'entities';
 	type ExportScope = 'current' | 'batch';
+	type MobileView = 'preview' | 'result';
 	type RotationDeg = 0 | 90 | 180 | 270;
 
 	const MAX_HISTORY = 40;
@@ -62,6 +63,7 @@
 	const FORMAT_CHIPS = ['PNG', 'JPG', 'WebP', 'BMP', 'TIFF', 'PDF'];
 
 	let fileInputEl: HTMLInputElement | undefined = $state();
+	let controlsSectionEl: HTMLElement | undefined = $state();
 
 	// Queue & selection state
 	let items = $state<OcrQueueItem[]>([]);
@@ -85,6 +87,9 @@
 	let controlTab = $state<ControlTab>('enhance');
 	let resultTab = $state<ResultTab>('editor');
 	let exportScope = $state<ExportScope>('current');
+	let mobileView = $state<MobileView>('preview');
+	let showAdvancedControls = $state(false);
+	let showMoreFormats = $state(false);
 	let showBoxes = $state(true);
 	let showOriginal = $state(false);
 	let cropMode = $state(false);
@@ -111,7 +116,8 @@
 	let toastTimer: ReturnType<typeof setTimeout> | null = null;
 	let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
-	let activeItem = $derived(items.find((i) => i.id === activeId) ?? null);
+	let activeIndex = $derived(items.findIndex((i) => i.id === activeId));
+	let activeItem = $derived(activeIndex >= 0 ? items[activeIndex] : null);
 	let pendingCount = $derived(items.filter((i) => i.status === 'pending').length);
 	let doneCount = $derived(items.filter((i) => i.status === 'done').length);
 
@@ -147,6 +153,10 @@
 			settings.fineAngleDeg !== DEFAULT_PREPROCESS.fineAngleDeg ||
 			settings.flipH !== DEFAULT_PREPROCESS.flipH ||
 			settings.scale !== DEFAULT_PREPROCESS.scale
+	);
+
+	let activePresetLabel = $derived(
+		PRESET_CARDS.find((card) => card.key === settings.preset)?.label ?? 'Custom'
 	);
 
 	let activeTextStats = $derived(computeTextStats(activeItem?.text ?? ''));
@@ -193,6 +203,21 @@
 		}))
 	);
 
+	let pdfExportDisabledReason = $derived.by(() => {
+		if (effectiveExportScope === 'batch') {
+			return 'Switch to "This file" to download a Searchable PDF.';
+		}
+		if (!activeItem || activeItem.status !== 'done') {
+			return 'Run OCR first to generate a Searchable PDF.';
+		}
+		if (!activeItem.pdfBytes) {
+			return generatePdf
+				? 'Re-run OCR to generate a Searchable PDF.'
+				: 'Turn on "Build Searchable PDF" in Language & Scan, then re-run OCR.';
+		}
+		return null;
+	});
+
 	function showToast(message: string) {
 		statusMessage = message;
 		if (toastTimer) clearTimeout(toastTimer);
@@ -235,6 +260,22 @@
 		} else if (activeItem) {
 			void copyText(activeItem.text, 'text', sourceKey);
 		}
+	}
+
+	function stepQueue(delta: -1 | 1) {
+		if (items.length < 2 || activeIndex === -1) return;
+		const nextIndex = activeIndex + delta;
+		if (nextIndex >= 0 && nextIndex < items.length) {
+			activeId = items[nextIndex].id;
+		}
+	}
+
+	async function openControlsTab(tab: ControlTab) {
+		controlTab = tab;
+		showAdvancedControls = true;
+		mobileView = 'preview';
+		await tick();
+		controlsSectionEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 	}
 
 	function confidenceLabel(conf: number): string {
@@ -518,6 +559,8 @@
 				showCameraModal = false;
 			} else if (cropMode) {
 				cropMode = false;
+			} else if (showMoreFormats) {
+				showMoreFormats = false;
 			}
 			return;
 		}
@@ -552,6 +595,11 @@
 		activeId = null;
 		cropMode = false;
 		showOriginal = false;
+		showAdvancedControls = false;
+		showMoreFormats = false;
+		controlTab = 'enhance';
+		resultTab = 'editor';
+		mobileView = 'preview';
 		manualEditId = null;
 		findQuery = '';
 		replaceQuery = '';
@@ -569,7 +617,7 @@
 	}
 
 	function rotateBy(delta: 90 | -90 | 180) {
-		const raw = ((settings.rotationDeg + delta) % 360 + 360) % 360;
+		const raw = (((settings.rotationDeg + delta) % 360) + 360) % 360;
 		const next: RotationDeg = raw === 90 ? 90 : raw === 180 ? 180 : raw === 270 ? 270 : 0;
 		settings = { ...settings, rotationDeg: next };
 	}
@@ -675,6 +723,7 @@
 		isBusy = true;
 		stopRequested = false;
 		errorMessage = null;
+		mobileView = 'result';
 		const target = activeItem;
 		try {
 			const ok = await runSingleItem(target);
@@ -696,6 +745,7 @@
 		isBusy = true;
 		stopRequested = false;
 		errorMessage = null;
+		mobileView = 'result';
 		let succeeded = 0;
 
 		try {
@@ -809,9 +859,7 @@
 
 	function exportFormat(format: 'txt' | 'md' | 'json' | 'tsv' | 'hocr' | 'pdf') {
 		const isBatch = effectiveExportScope === 'batch';
-		const base = isBatch
-			? 'ocr-batch-export'
-			: stripExtension(activeItem?.name || 'ocr-result');
+		const base = isBatch ? 'ocr-batch-export' : stripExtension(activeItem?.name || 'ocr-result');
 
 		if (format === 'txt') {
 			const content = isBatch ? buildBatchPlainText(items) : (activeItem?.text ?? '');
@@ -930,8 +978,10 @@
 	</div>
 {/if}
 
-<div class="mx-auto w-full max-w-7xl px-4 sm:px-6 {items.length === 0 ? 'py-6 sm:py-10' : 'py-4 sm:py-5'}">
-	<!-- Header -->
+<div
+	class="mx-auto w-full max-w-7xl px-4 sm:px-6 {items.length === 0 ? 'py-6 sm:py-10' : 'py-3 sm:py-4'}"
+>
+	<!-- Header (only in idle state) -->
 	{#if items.length === 0}
 		<header class="mb-8 text-center">
 			<h1 class="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
@@ -950,7 +1000,7 @@
 	{#if errorMessage}
 		<div
 			role="alert"
-			class="mb-4 flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-xs"
+			class="mb-3 flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800 shadow-xs sm:text-sm"
 		>
 			<div class="flex items-start gap-2.5">
 				<svg
@@ -983,7 +1033,7 @@
 	<!-- PDF Import Progress Banner -->
 	{#if pdfStatusMessage}
 		<div
-			class="mb-4 flex items-center gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm font-medium text-indigo-800"
+			class="mb-3 flex items-center gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-medium text-indigo-800 sm:text-sm"
 		>
 			<span class="h-2.5 w-2.5 animate-pulse rounded-full bg-indigo-600" aria-hidden="true"></span>
 			<span>{pdfStatusMessage}</span>
@@ -1025,7 +1075,11 @@
 			</h2>
 			<p class="mt-1.5 text-sm text-slate-500">
 				or press
-				<kbd class="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">Ctrl+V</kbd>
+				<kbd
+					class="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700"
+				>
+					Ctrl+V
+				</kbd>
 				to paste a screenshot directly
 			</p>
 
@@ -1033,7 +1087,7 @@
 				<button
 					type="button"
 					onclick={() => fileInputEl?.click()}
-					class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
+					class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:outline-none"
 				>
 					<svg
 						xmlns="http://www.w3.org/2000/svg"
@@ -1069,7 +1123,9 @@
 						class="h-4 w-4 text-slate-500"
 						aria-hidden="true"
 					>
-						<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+						<path
+							d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"
+						/>
 						<circle cx="12" cy="13" r="3" />
 					</svg>
 					<span>Use Camera</span>
@@ -1136,51 +1192,75 @@
 			</div>
 		</div>
 	{:else}
-		<div class="space-y-4">
-			<!-- Top Action Bar -->
+		<div class="space-y-3">
+			<!-- Sticky Compact Top Action Bar -->
 			<div
-				class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs"
+				class="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-xs backdrop-blur-sm"
 			>
 				<div class="flex min-w-0 flex-wrap items-center gap-2">
 					{#if activeItem}
 						<span
-							class="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20"
+							class="shrink-0 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20"
 						>
 							{sourceLabel(activeItem.sourceType)}
 						</span>
-						<p class="max-w-xs truncate text-sm font-bold text-slate-900 sm:max-w-sm">
+						<p
+							class="max-w-45 truncate text-sm font-bold text-slate-900 sm:max-w-xs"
+							title={activeItem.name}
+						>
 							{activeItem.name}
 						</p>
-						<span class="text-xs text-slate-400 tabular-nums">
+						<span class="hidden text-xs text-slate-400 tabular-nums md:inline">
 							{activeItem.width}×{activeItem.height}
 						</span>
 					{/if}
 
 					<button
 						type="button"
-						onclick={() => (controlTab = 'engine')}
-						title="Click to change OCR language"
+						onclick={() => void openControlsTab('engine')}
+						title="Click to change OCR language & scan layout"
 						class="cursor-pointer rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 transition hover:bg-indigo-50 hover:text-indigo-700"
 					>
 						{selectedLangs.join(' + ').toUpperCase()}
 					</button>
 
-					{#if items.length > 1 || avgConfidence !== null}
-						<span class="text-xs text-slate-400 tabular-nums">
-							· {doneCount}/{items.length} scanned
-							{#if avgConfidence !== null}
-								· Avg {avgConfidence.toFixed(0)}%
-							{/if}
+					{#if items.length > 1}
+						<div class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-1 py-0.5 text-[11px] font-semibold text-slate-600 tabular-nums">
+							<button
+								type="button"
+								disabled={activeIndex <= 0}
+								aria-label="Previous file"
+								onclick={() => stepQueue(-1)}
+								class="cursor-pointer rounded px-1 py-0.5 hover:bg-white disabled:cursor-not-allowed disabled:opacity-35"
+							>
+								←
+							</button>
+							<span class="px-1">{activeIndex + 1}/{items.length}</span>
+							<button
+								type="button"
+								disabled={activeIndex === -1 || activeIndex >= items.length - 1}
+								aria-label="Next file"
+								onclick={() => stepQueue(1)}
+								class="cursor-pointer rounded px-1 py-0.5 hover:bg-white disabled:cursor-not-allowed disabled:opacity-35"
+							>
+								→
+							</button>
+						</div>
+					{/if}
+
+					{#if avgConfidence !== null}
+						<span class="hidden text-[11px] font-medium text-slate-400 tabular-nums xl:inline">
+							{doneCount}/{items.length} done · Avg {avgConfidence.toFixed(0)}%
 						</span>
 					{/if}
 				</div>
 
-				<div class="flex flex-wrap items-center gap-2">
+				<div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
 					{#if isBusy}
 						<button
 							type="button"
 							onclick={handleStopBatch}
-							class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-red-700"
+							class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-red-700"
 						>
 							<span class="h-2 w-2 rounded-xs bg-white" aria-hidden="true"></span>
 							<span>Stop</span>
@@ -1189,8 +1269,9 @@
 						<button
 							type="button"
 							disabled={!activeItem}
+							title="Run OCR on active file (Ctrl+Enter)"
 							onclick={() => void handleRunActive()}
-							class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+							class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
 						>
 							<svg
 								xmlns="http://www.w3.org/2000/svg"
@@ -1212,7 +1293,7 @@
 							<button
 								type="button"
 								onclick={() => void handleRunBatch()}
-								class="cursor-pointer rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700"
+								class="cursor-pointer rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700"
 							>
 								Scan All ({pendingCount})
 							</button>
@@ -1224,21 +1305,39 @@
 					<button
 						type="button"
 						onclick={() => fileInputEl?.click()}
-						class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+						class="cursor-pointer rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
 					>
-						+ Add Files
+						+ Add
 					</button>
 					<button
 						type="button"
 						onclick={() => (showCameraModal = true)}
-						class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+						aria-label="Open camera"
+						title="Capture from camera"
+						class="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
 					>
-						Camera
+						<svg
+							xmlns="http://www.w3.org/2000/svg"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							class="h-3.5 w-3.5 text-slate-500"
+							aria-hidden="true"
+						>
+							<path
+								d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"
+							/>
+							<circle cx="12" cy="13" r="3" />
+						</svg>
+						<span class="hidden sm:inline">Camera</span>
 					</button>
 					<button
 						type="button"
 						onclick={clearWorkspace}
-						class="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+						class="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
 					>
 						Clear
 					</button>
@@ -1247,10 +1346,12 @@
 
 			<!-- Queue Strip (shown when multiple items) -->
 			{#if items.length > 1}
-				<div class="flex gap-2 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xs">
+				<div
+					class="flex gap-2 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-xs"
+				>
 					{#each items as item (item.id)}
 						<div
-							class="relative flex shrink-0 items-center gap-2 overflow-hidden rounded-xl border px-2.5 py-2 transition {item.id ===
+							class="relative flex shrink-0 items-center gap-1.5 overflow-hidden rounded-xl border px-2 py-1.5 transition {item.id ===
 							activeId
 								? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-500/20'
 								: 'border-slate-200 bg-slate-50/60 hover:bg-slate-100'}"
@@ -1258,28 +1359,33 @@
 							<button
 								type="button"
 								onclick={() => (activeId = item.id)}
-								class="flex cursor-pointer items-center gap-2.5 text-left"
+								class="flex cursor-pointer items-center gap-2 text-left"
 							>
 								<img
 									src={item.originalUrl}
 									alt=""
-									class="h-10 w-10 rounded-lg object-cover ring-1 ring-slate-200"
+									class="h-9 w-9 rounded-lg object-cover ring-1 ring-slate-200"
 								/>
-								<div class="w-32 min-w-0">
+								<div class="w-28 min-w-0">
 									<p class="truncate text-xs font-semibold text-slate-800">{item.name}</p>
-									<div class="mt-0.5 flex items-center gap-1.5 text-[10px] font-medium tabular-nums">
+									<div class="mt-0.5 flex items-center gap-1 text-[10px] font-medium tabular-nums">
 										{#if item.status === 'processing'}
 											<span class="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600"></span>
 											<span class="text-indigo-700">{Math.round(item.progress * 100)}%</span>
 										{:else if item.status === 'done'}
 											<span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
-											<span class="text-emerald-700">{(item.confidence ?? 0).toFixed(0)}% conf</span>
+											<span class="text-emerald-700">{(item.confidence ?? 0).toFixed(0)}%</span>
 										{:else if item.status === 'error'}
 											<span class="h-1.5 w-1.5 rounded-full bg-red-500"></span>
 											<span class="text-red-600">Failed</span>
 										{:else}
 											<span class="h-1.5 w-1.5 rounded-full bg-slate-300"></span>
 											<span class="text-slate-500">Pending</span>
+										{/if}
+										{#if item.crop}
+											<span class="ml-auto rounded bg-indigo-100 px-1 text-[9px] font-semibold text-indigo-700">
+												Crop
+											</span>
 										{/if}
 									</div>
 								</div>
@@ -1306,13 +1412,45 @@
 				</div>
 			{/if}
 
+			<!-- Mobile View Switcher (< lg only) -->
+			<div class="grid grid-cols-2 gap-1 rounded-xl bg-slate-200/70 p-1 lg:hidden">
+				<button
+					type="button"
+					onclick={() => (mobileView = 'preview')}
+					class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition {mobileView ===
+					'preview'
+						? 'bg-white text-slate-900 shadow-xs'
+						: 'text-slate-600'}"
+				>
+					Image Preview
+				</button>
+				<button
+					type="button"
+					onclick={() => (mobileView = 'result')}
+					class="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition {mobileView ===
+					'result'
+						? 'bg-white text-slate-900 shadow-xs'
+						: 'text-slate-600'}"
+				>
+					<span>Text Result</span>
+					{#if activeItem?.status === 'done'}
+						<span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+					{:else if activeItem?.status === 'processing'}
+						<span class="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600"></span>
+					{/if}
+				</button>
+			</div>
+
 			<!-- Main Side-by-Side Workspace -->
 			{#if activeItem}
-				<div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
-					<!-- Left Column: Image Preview + Enhancement / Settings -->
-					<div class="space-y-4 lg:col-span-6">
-						<section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-							<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+				<div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+					<!-- Left Column: Image Preview + Quick Enhance Bar + Collapsible Settings -->
+					<div
+						class="space-y-3 lg:col-span-6 {mobileView === 'preview' ? 'block' : 'hidden'} lg:block"
+					>
+						<section class="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4">
+							<!-- Top Preview Toolbar -->
+							<div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
 								<div class="flex flex-wrap items-center gap-1.5">
 									<button
 										type="button"
@@ -1388,321 +1526,402 @@
 								onCropChange={updateActiveCrop}
 							/>
 
+							{#if showOriginal && settingsModified}
+								<p class="mt-2 rounded-lg bg-slate-100 px-2.5 py-1.5 text-center text-[11px] text-slate-600">
+									Viewing original image — OCR still uses your
+									<strong class="text-slate-800">{activePresetLabel}</strong> enhance settings.
+								</p>
+							{/if}
+
 							{#if activeItem.words.length > 0 && showBoxes && !boxesStale}
-								<div class="mt-2.5 flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-500">
-									<span class="inline-flex items-center gap-1.5">
-										<span class="h-2.5 w-2.5 rounded-xs bg-emerald-500"></span> ≥85% Good
+								<div
+									class="mt-2 flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500"
+								>
+									<span class="inline-flex items-center gap-1">
+										<span class="h-2 w-2 rounded-xs bg-emerald-500"></span> ≥85% Good
 									</span>
-									<span class="inline-flex items-center gap-1.5">
-										<span class="h-2.5 w-2.5 rounded-xs bg-amber-500"></span> 60–84% Check
+									<span class="inline-flex items-center gap-1">
+										<span class="h-2 w-2 rounded-xs bg-amber-500"></span> 60–84% Check
 									</span>
-									<span class="inline-flex items-center gap-1.5">
-										<span class="h-2.5 w-2.5 rounded-xs bg-red-500"></span> &lt;60% Low
+									<span class="inline-flex items-center gap-1">
+										<span class="h-2 w-2 rounded-xs bg-red-500"></span> &lt;60% Low
 									</span>
 								</div>
 							{/if}
-						</section>
 
-						<!-- Enhance & Engine Controls Card -->
-						<section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-							<div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-								<div class="inline-flex rounded-xl bg-slate-100 p-1">
-									<button
-										type="button"
-										onclick={() => (controlTab = 'enhance')}
-										class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition {controlTab ===
-										'enhance'
-											? 'bg-white text-slate-900 shadow-xs'
-											: 'text-slate-600 hover:text-slate-900'}"
-									>
-										<span>Image Enhance</span>
-										{#if settingsModified}
-											<span class="h-1.5 w-1.5 rounded-full bg-indigo-600" aria-hidden="true"></span>
-										{/if}
-									</button>
-									<button
-										type="button"
-										onclick={() => (controlTab = 'engine')}
-										class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition {controlTab ===
-										'engine'
-											? 'bg-white text-slate-900 shadow-xs'
-											: 'text-slate-600 hover:text-slate-900'}"
-									>
-										Language &amp; Scan
-									</button>
+							<!-- One-Row Quick Presets & Rotate Bar -->
+							<div
+								class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5"
+							>
+								<div class="flex flex-wrap items-center gap-1" role="group" aria-label="Quick image preset">
+									{#each PRESET_CARDS as preset (preset.key)}
+										<button
+											type="button"
+											title={preset.hint}
+											aria-pressed={settings.preset === preset.key}
+											onclick={() => applyPreset(preset.key)}
+											class="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition {settings.preset ===
+											preset.key
+												? 'bg-indigo-600 text-white shadow-xs'
+												: 'bg-slate-100 text-slate-600 hover:bg-slate-200'}"
+										>
+											{preset.label}
+										</button>
+									{/each}
 								</div>
 
-								{#if controlTab === 'enhance' && settingsModified}
+								<div class="flex items-center gap-1">
 									<button
 										type="button"
-										onclick={() => (settings = { ...DEFAULT_PREPROCESS })}
-										class="cursor-pointer text-[11px] font-semibold text-indigo-600 hover:underline"
+										title="Rotate left 90°"
+										aria-label="Rotate left 90 degrees"
+										onclick={() => rotateBy(-90)}
+										class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
 									>
-										Reset defaults
+										↺ 90°
 									</button>
-								{/if}
+									<button
+										type="button"
+										title="Rotate right 90°"
+										aria-label="Rotate right 90 degrees"
+										onclick={() => rotateBy(90)}
+										class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+									>
+										↻ 90°
+									</button>
+								</div>
 							</div>
+						</section>
 
-							<div class="pt-4">
-								{#if controlTab === 'enhance'}
-									<div class="space-y-4">
-										<!-- Presets Grid -->
-										<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-											{#each PRESET_CARDS as preset (preset.key)}
-												<button
-													type="button"
-													onclick={() => applyPreset(preset.key)}
-													class="cursor-pointer rounded-xl border px-3 py-2 text-left transition {settings.preset ===
-													preset.key
-														? 'border-indigo-500 bg-indigo-50/80 ring-1 ring-indigo-500/20'
-														: 'border-slate-200 bg-slate-50/50 hover:border-slate-300 hover:bg-slate-50'}"
-												>
-													<p class="text-xs font-semibold text-slate-900">{preset.label}</p>
-													<p class="mt-0.5 text-[10px] text-slate-500">{preset.hint}</p>
-												</button>
-											{/each}
+						<!-- Collapsible Fine Enhance & Engine Settings Card -->
+						<section
+							bind:this={controlsSectionEl}
+							class="rounded-2xl border border-slate-200 bg-white shadow-xs"
+						>
+							<button
+								type="button"
+								aria-expanded={showAdvancedControls}
+								onclick={() => (showAdvancedControls = !showAdvancedControls)}
+								class="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left"
+							>
+								<div class="flex min-w-0 flex-wrap items-center gap-2">
+									<span class="text-xs font-bold text-slate-800">
+										More Adjustments &amp; Language
+									</span>
+									{#if settingsModified}
+										<span
+											class="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20"
+										>
+											Enhanced
+										</span>
+									{/if}
+									<span class="truncate text-[11px] text-slate-500">
+										{activePresetLabel} · {settings.rotationDeg}° · {settings.scale}× ·
+										{selectedLangs.join(' + ').toUpperCase()}
+									</span>
+								</div>
+								<svg
+									xmlns="http://www.w3.org/2000/svg"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									class="h-4 w-4 shrink-0 text-slate-400 transition-transform {showAdvancedControls
+										? 'rotate-180'
+										: ''}"
+									aria-hidden="true"
+								>
+									<path d="m6 9 6 6 6-6" />
+								</svg>
+							</button>
+
+							{#if showAdvancedControls}
+								<div class="border-t border-slate-100 p-4 pt-3">
+									<div
+										class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3"
+									>
+										<div class="inline-flex rounded-xl bg-slate-100 p-1">
+											<button
+												type="button"
+												onclick={() => (controlTab = 'enhance')}
+												class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition {controlTab ===
+												'enhance'
+													? 'bg-white text-slate-900 shadow-xs'
+													: 'text-slate-600 hover:text-slate-900'}"
+											>
+												<span>Fine Enhance</span>
+												{#if settingsModified}
+													<span class="h-1.5 w-1.5 rounded-full bg-indigo-600" aria-hidden="true"></span>
+												{/if}
+											</button>
+											<button
+												type="button"
+												onclick={() => (controlTab = 'engine')}
+												class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition {controlTab ===
+												'engine'
+													? 'bg-white text-slate-900 shadow-xs'
+													: 'text-slate-600 hover:text-slate-900'}"
+											>
+												Language &amp; Scan
+											</button>
 										</div>
 
-										<!-- Orientation & Resolution -->
-										<div class="flex flex-wrap items-center gap-1.5">
+										{#if controlTab === 'enhance' && settingsModified}
 											<button
 												type="button"
-												onclick={() => rotateBy(-90)}
-												class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+												onclick={() => (settings = { ...DEFAULT_PREPROCESS })}
+												class="cursor-pointer text-[11px] font-semibold text-indigo-600 hover:underline"
 											>
-												↺ 90°
+												Reset defaults
 											</button>
-											<button
-												type="button"
-												onclick={() => rotateBy(90)}
-												class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-											>
-												↻ 90°
-											</button>
-											<button
-												type="button"
-												onclick={() => rotateBy(180)}
-												class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-											>
-												180°
-											</button>
-											<button
-												type="button"
-												onclick={() => (settings = { ...settings, flipH: !settings.flipH })}
-												class="cursor-pointer rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition {settings.flipH
-													? 'border-indigo-500 bg-indigo-50 text-indigo-700'
-													: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}"
-											>
-												Flip H
-											</button>
+										{/if}
+									</div>
 
-											<div class="ml-auto flex items-center gap-1 text-[11px] text-slate-500">
-												<span>Upscale</span>
-												{#each SCALE_OPTIONS as s (s)}
+									<div class="pt-3.5">
+										{#if controlTab === 'enhance'}
+											<div class="space-y-3.5">
+												<!-- Extra Orientation & Upscale -->
+												<div class="flex flex-wrap items-center gap-1.5">
 													<button
 														type="button"
-														onclick={() => (settings = { ...settings, scale: s })}
-														class="cursor-pointer rounded-md px-2 py-1 font-mono font-semibold transition {settings.scale ===
-														s
-															? 'bg-slate-900 text-white'
-															: 'bg-slate-100 text-slate-700 hover:bg-slate-200'}"
+														onclick={() => rotateBy(180)}
+														class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
 													>
-														{s}×
+														180°
 													</button>
-												{/each}
-											</div>
-										</div>
+													<button
+														type="button"
+														onclick={() => (settings = { ...settings, flipH: !settings.flipH })}
+														class="cursor-pointer rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition {settings.flipH
+															? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+															: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}"
+													>
+														Flip H
+													</button>
 
-										<!-- Fine Adjustment Sliders -->
-										<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-											<label class="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-[11px] text-slate-600">
-												<span class="flex justify-between font-medium">
-													<span>Straighten (Deskew)</span>
-													<span class="font-mono text-slate-900">{settings.fineAngleDeg}°</span>
-												</span>
-												<input
-													type="range"
-													min="-15"
-													max="15"
-													step="0.5"
-													bind:value={settings.fineAngleDeg}
-													class="mt-1.5 w-full accent-indigo-600"
-												/>
-											</label>
+													<div class="ml-auto flex items-center gap-1 text-[11px] text-slate-500">
+														<span>Upscale</span>
+														{#each SCALE_OPTIONS as s (s)}
+															<button
+																type="button"
+																onclick={() => (settings = { ...settings, scale: s })}
+																class="cursor-pointer rounded-md px-2 py-1 font-mono font-semibold transition {settings.scale ===
+																s
+																	? 'bg-slate-900 text-white'
+																	: 'bg-slate-100 text-slate-700 hover:bg-slate-200'}"
+															>
+																{s}×
+															</button>
+														{/each}
+													</div>
+												</div>
 
-											<label class="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-[11px] text-slate-600">
-												<span class="flex justify-between font-medium">
-													<span>Brightness</span>
-													<span class="font-mono text-slate-900">{settings.brightness}</span>
-												</span>
-												<input
-													type="range"
-													min="-100"
-													max="100"
-													step="5"
-													bind:value={settings.brightness}
-													class="mt-1.5 w-full accent-indigo-600"
-												/>
-											</label>
+												<!-- Fine Adjustment Sliders -->
+												<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+													<label
+														class="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-[11px] text-slate-600"
+													>
+														<span class="flex justify-between font-medium">
+															<span>Straighten (Deskew)</span>
+															<span class="font-mono text-slate-900">{settings.fineAngleDeg}°</span>
+														</span>
+														<input
+															type="range"
+															min="-15"
+															max="15"
+															step="0.5"
+															bind:value={settings.fineAngleDeg}
+															class="mt-1.5 w-full accent-indigo-600"
+														/>
+													</label>
 
-											<label class="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-[11px] text-slate-600">
-												<span class="flex justify-between font-medium">
-													<span>Contrast</span>
-													<span class="font-mono text-slate-900">{settings.contrast}</span>
-												</span>
-												<input
-													type="range"
-													min="-100"
-													max="100"
-													step="5"
-													bind:value={settings.contrast}
-													class="mt-1.5 w-full accent-indigo-600"
-												/>
-											</label>
+													<label
+														class="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-[11px] text-slate-600"
+													>
+														<span class="flex justify-between font-medium">
+															<span>Brightness</span>
+															<span class="font-mono text-slate-900">{settings.brightness}</span>
+														</span>
+														<input
+															type="range"
+															min="-100"
+															max="100"
+															step="5"
+															bind:value={settings.brightness}
+															class="mt-1.5 w-full accent-indigo-600"
+														/>
+													</label>
 
-											<label class="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-[11px] text-slate-600">
-												<span class="flex items-center justify-between gap-2 font-medium">
-													<span class="flex items-center gap-1.5">
+													<label
+														class="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-[11px] text-slate-600"
+													>
+														<span class="flex justify-between font-medium">
+															<span>Contrast</span>
+															<span class="font-mono text-slate-900">{settings.contrast}</span>
+														</span>
+														<input
+															type="range"
+															min="-100"
+															max="100"
+															step="5"
+															bind:value={settings.contrast}
+															class="mt-1.5 w-full accent-indigo-600"
+														/>
+													</label>
+
+													<label
+														class="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-[11px] text-slate-600"
+													>
+														<span class="flex items-center justify-between gap-2 font-medium">
+															<span class="flex items-center gap-1.5">
+																<input
+																	type="checkbox"
+																	bind:checked={settings.useThreshold}
+																	class="h-3.5 w-3.5 rounded text-indigo-600"
+																/>
+																<span>B/W Threshold</span>
+															</span>
+															<span class="flex items-center gap-1.5">
+																<span class="font-mono text-slate-900">{settings.threshold}</span>
+																<button
+																	type="button"
+																	onclick={() => void handleAutoOtsu()}
+																	class="cursor-pointer rounded-md bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-200"
+																>
+																	Auto
+																</button>
+															</span>
+														</span>
+														<input
+															type="range"
+															min="20"
+															max="240"
+															step="1"
+															disabled={!settings.useThreshold}
+															bind:value={settings.threshold}
+															class="mt-1.5 w-full accent-indigo-600 disabled:opacity-40"
+														/>
+													</label>
+												</div>
+
+												<div class="flex flex-wrap items-center gap-5 pt-0.5 text-xs text-slate-600">
+													<label class="flex cursor-pointer items-center gap-2">
 														<input
 															type="checkbox"
-															bind:checked={settings.useThreshold}
+															bind:checked={settings.grayscale}
 															class="h-3.5 w-3.5 rounded text-indigo-600"
 														/>
-														<span>B/W Threshold</span>
-													</span>
-													<span class="flex items-center gap-1.5">
-														<span class="font-mono text-slate-900">{settings.threshold}</span>
-														<button
-															type="button"
-															onclick={() => void handleAutoOtsu()}
-															class="cursor-pointer rounded-md bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-200"
-														>
-															Auto
-														</button>
-													</span>
-												</span>
-												<input
-													type="range"
-													min="20"
-													max="240"
-													step="1"
-													disabled={!settings.useThreshold}
-													bind:value={settings.threshold}
-													class="mt-1.5 w-full accent-indigo-600 disabled:opacity-40"
-												/>
-											</label>
-										</div>
-
-										<div class="flex flex-wrap items-center gap-5 pt-0.5 text-xs text-slate-600">
-											<label class="flex cursor-pointer items-center gap-2">
-												<input
-													type="checkbox"
-													bind:checked={settings.grayscale}
-													class="h-3.5 w-3.5 rounded text-indigo-600"
-												/>
-												<span>Black &amp; white (Grayscale)</span>
-											</label>
-											<label class="flex cursor-pointer items-center gap-2">
-												<input
-													type="checkbox"
-													bind:checked={settings.invert}
-													class="h-3.5 w-3.5 rounded text-indigo-600"
-												/>
-												<span>Invert colors</span>
-											</label>
-										</div>
-									</div>
-								{:else}
-									<div class="space-y-4">
-										<div>
-											<p class="text-xs font-semibold text-slate-800">Document Languages</p>
-											<p class="mb-2 mt-0.5 text-[11px] text-slate-500">
-												Pick one or more languages. Data downloads once and stays cached in your
-												browser.
-											</p>
-											<div class="flex flex-wrap gap-1.5">
-												{#each languageItems as lang (lang.code)}
-													<button
-														type="button"
-														aria-pressed={lang.active}
-														onclick={() => toggleLanguage(lang.code)}
-														class="cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-medium transition {lang.active
-															? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-															: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}"
-													>
-														{lang.label}
-													</button>
-												{/each}
+														<span>Black &amp; white (Grayscale)</span>
+													</label>
+													<label class="flex cursor-pointer items-center gap-2">
+														<input
+															type="checkbox"
+															bind:checked={settings.invert}
+															class="h-3.5 w-3.5 rounded text-indigo-600"
+														/>
+														<span>Invert colors</span>
+													</label>
+												</div>
 											</div>
-										</div>
+										{:else}
+											<div class="space-y-4">
+												<div>
+													<p class="text-xs font-semibold text-slate-800">Document Languages</p>
+													<p class="mt-0.5 mb-2 text-[11px] text-slate-500">
+														Pick one or more languages. Data downloads once and stays cached in your
+														browser.
+													</p>
+													<div class="flex flex-wrap gap-1.5">
+														{#each languageItems as lang (lang.code)}
+															<button
+																type="button"
+																aria-pressed={lang.active}
+																onclick={() => toggleLanguage(lang.code)}
+																class="cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-medium transition {lang.active
+																	? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+																	: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}"
+															>
+																{lang.label}
+															</button>
+														{/each}
+													</div>
+												</div>
 
-										<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-											<label class="text-xs font-medium text-slate-700">
-												Layout Mode (PSM)
-												<select
-													bind:value={psm}
-													class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
-												>
-													{#each PSM_OPTIONS as opt (opt.value)}
-														<option value={opt.value}>{opt.label} — {opt.hint}</option>
-													{/each}
-												</select>
-											</label>
+												<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+													<label class="text-xs font-medium text-slate-700">
+														Layout Mode (PSM)
+														<select
+															bind:value={psm}
+															class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+														>
+															{#each PSM_OPTIONS as opt (opt.value)}
+																<option value={opt.value}>{opt.label} — {opt.hint}</option>
+															{/each}
+														</select>
+													</label>
 
-											<label class="text-xs font-medium text-slate-700">
-												Allowed Characters
-												<select
-													bind:value={whitelistMode}
-													class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
-												>
-													<option value="all">All characters</option>
-													<option value="digits">Numbers &amp; Currency only</option>
-													<option value="custom">Custom character list</option>
-												</select>
-											</label>
-										</div>
+													<label class="text-xs font-medium text-slate-700">
+														Allowed Characters
+														<select
+															bind:value={whitelistMode}
+															class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+														>
+															<option value="all">All characters</option>
+															<option value="digits">Numbers &amp; Currency only</option>
+															<option value="custom">Custom character list</option>
+														</select>
+													</label>
+												</div>
 
-										{#if whitelistMode === 'custom'}
-											<label class="block text-xs font-medium text-slate-700">
-												Custom Characters
-												<input
-													type="text"
-													bind:value={customWhitelist}
-													placeholder="e.g. ABCDEF0123456789-"
-													class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
-												/>
-											</label>
+												{#if whitelistMode === 'custom'}
+													<label class="block text-xs font-medium text-slate-700">
+														Custom Characters
+														<input
+															type="text"
+															bind:value={customWhitelist}
+															placeholder="e.g. ABCDEF0123456789-"
+															class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+														/>
+													</label>
+												{/if}
+
+												<div class="flex flex-wrap gap-5 pt-0.5 text-xs text-slate-600">
+													<label class="flex cursor-pointer items-center gap-2">
+														<input
+															type="checkbox"
+															bind:checked={preserveSpaces}
+															class="h-3.5 w-3.5 rounded text-indigo-600"
+														/>
+														<span>Preserve spacing &amp; columns</span>
+													</label>
+													<label class="flex cursor-pointer items-center gap-2">
+														<input
+															type="checkbox"
+															bind:checked={generatePdf}
+															class="h-3.5 w-3.5 rounded text-indigo-600"
+														/>
+														<span>Build Searchable PDF</span>
+													</label>
+												</div>
+											</div>
 										{/if}
-
-										<div class="flex flex-wrap gap-5 pt-0.5 text-xs text-slate-600">
-											<label class="flex cursor-pointer items-center gap-2">
-												<input
-													type="checkbox"
-													bind:checked={preserveSpaces}
-													class="h-3.5 w-3.5 rounded text-indigo-600"
-												/>
-												<span>Preserve spacing &amp; columns</span>
-											</label>
-											<label class="flex cursor-pointer items-center gap-2">
-												<input
-													type="checkbox"
-													bind:checked={generatePdf}
-													class="h-3.5 w-3.5 rounded text-indigo-600"
-												/>
-												<span>Build Searchable PDF</span>
-											</label>
-										</div>
 									</div>
-								{/if}
-							</div>
+								</div>
+							{/if}
 						</section>
 					</div>
 
-					<!-- Right Column: Result Editor, Cleanup, Entities & Export -->
-					<div class="space-y-4 lg:col-span-6">
-						<section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+					<!-- Right Column: Result Editor, Cleanup, Entities & Integrated Export Footer -->
+					<div
+						class="lg:col-span-6 {mobileView === 'result' ? 'block' : 'hidden'} lg:block"
+					>
+						<section class="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4">
 							<!-- Result Toolbar -->
-							<div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3"
+							>
 								<div class="inline-flex rounded-xl bg-slate-100 p-1">
 									<button
 										type="button"
@@ -1734,7 +1953,9 @@
 									>
 										<span>Data</span>
 										{#if totalExtractedCount > 0}
-											<span class="rounded-full bg-indigo-100 px-1.5 py-0.2 text-[10px] font-bold text-indigo-700">
+											<span
+												class="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] leading-none font-bold text-indigo-700"
+											>
 												{totalExtractedCount}
 											</span>
 										{/if}
@@ -1742,41 +1963,68 @@
 								</div>
 
 								<div class="flex items-center gap-1.5">
+									{#if resultTab === 'editor'}
+										<button
+											type="button"
+											disabled={activeItem.undoStack.length === 0}
+											onclick={undoText}
+											title="Undo text edit"
+											class="cursor-pointer rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+										>
+											Undo
+										</button>
+										<button
+											type="button"
+											disabled={activeItem.redoStack.length === 0}
+											onclick={redoText}
+											title="Redo text edit"
+											class="cursor-pointer rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+										>
+											Redo
+										</button>
+									{/if}
 									<button
 										type="button"
-										disabled={activeItem.undoStack.length === 0}
-										onclick={undoText}
-										title="Undo text edit"
-										class="cursor-pointer rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-									>
-										Undo
-									</button>
-									<button
-										type="button"
-										disabled={activeItem.redoStack.length === 0}
-										onclick={redoText}
-										title="Redo text edit"
-										class="cursor-pointer rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-									>
-										Redo
-									</button>
-									<button
-										type="button"
-										disabled={!activeItem.text}
-										onclick={() => void copyText(activeItem.text, 'text', 'quick-copy')}
-										class="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 {copiedKey ===
+										disabled={effectiveExportScope === 'batch'
+											? doneCount === 0
+											: !activeItem.text}
+										onclick={() => handleCopyOutput('quick-copy')}
+										class="inline-flex cursor-pointer items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 {copiedKey ===
 										'quick-copy'
 											? 'bg-emerald-600 text-white'
 											: 'bg-slate-900 text-white hover:bg-slate-800'}"
 									>
-										<span>{copiedKey === 'quick-copy' ? '✓ Copied' : 'Copy'}</span>
+										<span>
+											{copiedKey === 'quick-copy'
+												? '✓ Copied'
+												: effectiveExportScope === 'batch'
+													? `Copy All (${doneCount})`
+													: 'Copy'}
+										</span>
 									</button>
 								</div>
 							</div>
 
+							<!-- Stale Settings Warning -->
+							{#if boxesStale}
+								<div
+									class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900"
+								>
+									<span>Image settings or selected area changed since last scan.</span>
+									<button
+										type="button"
+										disabled={isBusy}
+										onclick={() => void handleRunActive()}
+										class="cursor-pointer rounded-md bg-amber-600 px-2.5 py-1 font-semibold text-white transition hover:bg-amber-700 disabled:opacity-40"
+									>
+										Re-run OCR
+									</button>
+								</div>
+							{/if}
+
 							<!-- Stats Strip -->
 							{#if activeItem.status === 'done' || activeItem.text}
-								<div class="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+								<div class="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
 									{#if activeItem.confidence !== null}
 										<span
 											class="rounded-full px-2.5 py-0.5 ring-1 ring-inset {confidenceBadgeClass(
@@ -1786,27 +2034,40 @@
 											{confidenceLabel(activeItem.confidence)} · {activeItem.confidence.toFixed(1)}%
 										</span>
 									{/if}
-									<span class="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-600 tabular-nums">
+									<span
+										class="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-600 tabular-nums"
+									>
 										{activeTextStats.words} words
 									</span>
-									<span class="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-600 tabular-nums">
+									<span
+										class="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-600 tabular-nums"
+									>
 										{activeTextStats.chars} chars
 									</span>
-									<span class="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-600 tabular-nums">
+									<span
+										class="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-600 tabular-nums"
+									>
 										{activeTextStats.lines} lines
 									</span>
 									{#if activeItem.durationMs !== undefined}
-										<span class="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-500 tabular-nums">
+										<span
+											class="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-500 tabular-nums"
+										>
 											{(activeItem.durationMs / 1000).toFixed(2)}s
 										</span>
 									{/if}
 								</div>
 							{/if}
 
+							<!-- Tab Content -->
 							<div class="mt-3">
 								{#if activeItem.status === 'processing'}
-									<div class="flex min-h-80 flex-col items-center justify-center rounded-xl border border-indigo-100 bg-indigo-50/50 p-6 text-center">
-										<div class="mb-4 h-10 w-10 animate-spin rounded-full border-4 border-indigo-200 border-t-indigo-600"></div>
+									<div
+										class="flex min-h-72 flex-col items-center justify-center rounded-xl border border-indigo-100 bg-indigo-50/50 p-6 text-center"
+									>
+										<div
+											class="mb-4 h-10 w-10 animate-spin rounded-full border-4 border-indigo-200 border-t-indigo-600"
+										></div>
 										<p class="text-sm font-bold text-slate-900">{activeItem.progressLabel}</p>
 										<p class="mt-1 font-mono text-xs font-semibold text-indigo-700 tabular-nums">
 											{Math.round(activeItem.progress * 100)}%
@@ -1829,7 +2090,9 @@
 										</button>
 									</div>
 								{:else if activeItem.status === 'error' && activeItem.error}
-									<div class="flex min-h-80 flex-col items-center justify-center rounded-xl border border-red-200 bg-red-50/50 p-6 text-center">
+									<div
+										class="flex min-h-72 flex-col items-center justify-center rounded-xl border border-red-200 bg-red-50/50 p-6 text-center"
+									>
 										<p class="text-sm font-bold text-red-900">Something went wrong during OCR</p>
 										<p class="mt-1 max-w-sm text-xs text-red-700">{activeItem.error}</p>
 										<button
@@ -1842,8 +2105,12 @@
 									</div>
 								{:else if resultTab === 'editor'}
 									{#if activeItem.status === 'pending' && !activeItem.text && manualEditId !== activeItem.id}
-										<div class="flex min-h-80 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-6 text-center">
-											<div class="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-indigo-600 shadow-xs ring-1 ring-slate-200">
+										<div
+											class="flex min-h-72 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-6 text-center"
+										>
+											<div
+												class="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-indigo-600 shadow-xs ring-1 ring-slate-200"
+											>
 												<svg
 													xmlns="http://www.w3.org/2000/svg"
 													viewBox="0 0 24 24"
@@ -1862,36 +2129,71 @@
 												</svg>
 											</div>
 											<p class="text-sm font-bold text-slate-900">Ready to extract text</p>
-											<p class="mt-1 max-w-xs text-xs leading-relaxed text-slate-500">
-												Language: <strong class="text-slate-700">{selectedLangs.join(' + ').toUpperCase()}</strong>
-												· Layout: <strong class="text-slate-700">{activePsmLabel}</strong>
-												· Area: <strong class="text-slate-700">{activeItem.crop ? 'Selected region' : 'Full image'}</strong>
+											<div class="mt-2.5 flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
+												<button
+													type="button"
+													onclick={() => void openControlsTab('engine')}
+													class="cursor-pointer rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+												>
+													{selectedLangs.join(' + ').toUpperCase()} · {activePsmLabel}
+												</button>
+												<span class="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
+													{activePresetLabel}
+												</span>
+												<span class="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
+													{activeItem.crop ? 'Selected area' : 'Full image'}
+												</span>
+											</div>
+
+											<div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+												<button
+													type="button"
+													disabled={isBusy}
+													onclick={() => void handleRunActive()}
+													class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-40"
+												>
+													<span>Run OCR Now</span>
+												</button>
+												{#if pendingCount > 1}
+													<button
+														type="button"
+														disabled={isBusy}
+														onclick={() => void handleRunBatch()}
+														class="cursor-pointer rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-40"
+													>
+														Scan All ({pendingCount})
+													</button>
+												{/if}
+											</div>
+
+											<p class="mt-2.5 text-[11px] text-slate-400">
+												Tip: press
+												<kbd class="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] text-slate-600">
+													Ctrl+Enter
+												</kbd>
+												to scan quickly
 											</p>
-											<button
-												type="button"
-												disabled={isBusy}
-												onclick={() => void handleRunActive()}
-												class="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-40"
-											>
-												<span>Run OCR Now</span>
-											</button>
+
 											<button
 												type="button"
 												onclick={() => (manualEditId = activeItem.id)}
-												class="mt-3 cursor-pointer text-[11px] font-medium text-slate-500 hover:text-slate-800 hover:underline"
+												class="mt-2 cursor-pointer text-[11px] font-medium text-slate-500 hover:text-slate-800 hover:underline"
 											>
 												or type text manually
 											</button>
 										</div>
 									{:else}
 										{#if activeItem.status === 'done' && !activeItem.text}
-											<div class="mb-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+											<div
+												class="mb-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+											>
 												No text was detected. Try switching preset to <strong>Document</strong> or
-												<strong>Receipt</strong>, rotating the image, or using <strong>Select Area</strong>.
+												<strong>Receipt</strong>, rotating the image, or using
+												<strong>Select Area</strong>.
 											</div>
 										{/if}
 										<textarea
-											rows="16"
+											rows="14"
 											aria-label="Recognized OCR text"
 											value={activeItem.text}
 											placeholder="Extracted text appears here — you can edit freely."
@@ -1900,7 +2202,7 @@
 											oninput={(e) => {
 												if (activeItem) patchItem(activeItem.id, { text: e.currentTarget.value });
 											}}
-											class="min-h-80 w-full resize-y rounded-xl border border-slate-300 bg-slate-50/40 p-3.5 font-mono text-xs leading-relaxed text-slate-900 transition focus:border-indigo-500 focus:bg-white focus:outline-none"
+											class="max-h-[60vh] min-h-72 w-full resize-y rounded-xl border border-slate-300 bg-slate-50/40 p-3.5 font-mono text-xs leading-relaxed text-slate-900 transition focus:border-indigo-500 focus:bg-white focus:outline-none"
 										></textarea>
 									{/if}
 								{:else if resultTab === 'cleanup'}
@@ -1916,17 +2218,24 @@
 													class="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/60 p-2.5 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 disabled:cursor-not-allowed disabled:opacity-40"
 												>
 													<p class="text-xs font-semibold text-slate-900">Fix Hyphenation</p>
-													<p class="mt-0.5 text-[10px] text-slate-500">Joins words split across lines</p>
+													<p class="mt-0.5 text-[10px] text-slate-500">
+														Joins words split across lines
+													</p>
 												</button>
 												<button
 													type="button"
 													disabled={!activeItem.text}
 													onclick={() =>
-														applyCleanup(mergeWrappedLines, 'Merged wrapped lines into paragraphs.')}
+														applyCleanup(
+															mergeWrappedLines,
+															'Merged wrapped lines into paragraphs.'
+														)}
 													class="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/60 p-2.5 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 disabled:cursor-not-allowed disabled:opacity-40"
 												>
 													<p class="text-xs font-semibold text-slate-900">Merge Paragraphs</p>
-													<p class="mt-0.5 text-[10px] text-slate-500">Removes unwanted line breaks</p>
+													<p class="mt-0.5 text-[10px] text-slate-500">
+														Removes unwanted line breaks
+													</p>
 												</button>
 												<button
 													type="button"
@@ -1939,7 +2248,9 @@
 													class="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/60 p-2.5 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 disabled:cursor-not-allowed disabled:opacity-40"
 												>
 													<p class="text-xs font-semibold text-slate-900">Trim Whitespace</p>
-													<p class="mt-0.5 text-[10px] text-slate-500">Cleans double spaces &amp; gaps</p>
+													<p class="mt-0.5 text-[10px] text-slate-500">
+														Cleans double spaces &amp; gaps
+													</p>
 												</button>
 												<button
 													type="button"
@@ -1952,7 +2263,9 @@
 													class="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/60 p-2.5 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 disabled:cursor-not-allowed disabled:opacity-40"
 												>
 													<p class="text-xs font-semibold text-slate-900">Normalize Quotes</p>
-													<p class="mt-0.5 text-[10px] text-slate-500">Fixes curly quotes &amp; hidden chars</p>
+													<p class="mt-0.5 text-[10px] text-slate-500">
+														Fixes curly quotes &amp; hidden chars
+													</p>
 												</button>
 											</div>
 
@@ -2012,7 +2325,9 @@
 													{/if}
 													<button
 														type="button"
-														disabled={!findQuery || Boolean(findPreview.error) || findPreview.count === 0}
+														disabled={!findQuery ||
+															Boolean(findPreview.error) ||
+															findPreview.count === 0}
 														onclick={applyReplaceAll}
 														class="cursor-pointer rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
 													>
@@ -2025,8 +2340,12 @@
 								{:else}
 									<div class="max-h-96 space-y-3 overflow-y-auto pr-1">
 										{#if entityGroups.length === 0}
-											<div class="flex min-h-60 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
-												<p class="text-xs font-semibold text-slate-700">No structured data found yet</p>
+											<div
+												class="flex min-h-60 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center"
+											>
+												<p class="text-xs font-semibold text-slate-700">
+													No structured data found yet
+												</p>
 												<p class="mt-1 max-w-xs text-[11px] text-slate-500">
 													Emails, URLs, phone numbers, dates, and currency amounts detected in the
 													scanned text will appear here automatically.
@@ -2038,7 +2357,9 @@
 													<div class="mb-2 flex items-center justify-between">
 														<p class="text-xs font-bold text-slate-800">
 															{group.label}
-															<span class="ml-1 font-normal text-slate-500">({group.values.length})</span>
+															<span class="ml-1 font-normal text-slate-500">
+																({group.values.length})
+															</span>
 														</p>
 														<button
 															type="button"
@@ -2074,107 +2395,120 @@
 									</div>
 								{/if}
 							</div>
-						</section>
 
-						<!-- Export Panel -->
-						<section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-							<div class="flex flex-wrap items-center justify-between gap-2">
-								<div>
-									<h2 class="text-xs font-bold uppercase tracking-wide text-slate-600">Export</h2>
-									<p class="text-[11px] text-slate-500">
-										{effectiveExportScope === 'batch'
-											? `Exporting all ${doneCount} completed items combined`
-											: `Download or copy ${activeItem.name}`}
-									</p>
-								</div>
-								{#if doneCount > 1}
-									<div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
+							<!-- Integrated Compact Export Footer -->
+							<div class="mt-3.5 border-t border-slate-100 pt-3">
+								<div class="flex flex-wrap items-center justify-between gap-2">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<span class="mr-0.5 text-[11px] font-bold tracking-wide text-slate-500 uppercase">
+											Export
+										</span>
+
+										{#if doneCount > 1}
+											<div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[10px] font-semibold">
+												<button
+													type="button"
+													onclick={() => (exportScope = 'current')}
+													class="cursor-pointer rounded-md px-2 py-0.5 {effectiveExportScope ===
+													'current'
+														? 'bg-white text-slate-900 shadow-xs'
+														: 'text-slate-600'}"
+												>
+													This file
+												</button>
+												<button
+													type="button"
+													onclick={() => (exportScope = 'batch')}
+													class="cursor-pointer rounded-md px-2 py-0.5 {effectiveExportScope ===
+													'batch'
+														? 'bg-white text-slate-900 shadow-xs'
+														: 'text-slate-600'}"
+												>
+													All ({doneCount})
+												</button>
+											</div>
+										{/if}
+									</div>
+
+									<div class="flex flex-wrap items-center gap-1.5">
 										<button
 											type="button"
-											onclick={() => (exportScope = 'current')}
-											class="cursor-pointer rounded-md px-2.5 py-1 {effectiveExportScope === 'current'
-												? 'bg-white text-slate-900 shadow-xs'
-												: 'text-slate-600'}"
+											disabled={effectiveExportScope === 'batch'
+												? doneCount === 0
+												: !activeItem.text}
+											onclick={() => exportFormat('txt')}
+											class="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
 										>
-											This file
+											.TXT
 										</button>
 										<button
 											type="button"
-											onclick={() => (exportScope = 'batch')}
-											class="cursor-pointer rounded-md px-2.5 py-1 {effectiveExportScope === 'batch'
-												? 'bg-white text-slate-900 shadow-xs'
-												: 'text-slate-600'}"
+											disabled={!activeItem.pdfBytes || effectiveExportScope === 'batch'}
+											onclick={() => exportFormat('pdf')}
+											title={pdfExportDisabledReason ??
+												'Download PDF with an invisible selectable text layer'}
+											class="cursor-pointer rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40"
 										>
-											All ({doneCount})
+											Searchable .PDF
+										</button>
+										<button
+											type="button"
+											aria-expanded={showMoreFormats}
+											onclick={() => (showMoreFormats = !showMoreFormats)}
+											class="cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100"
+										>
+											{showMoreFormats ? 'Less ▴' : 'More ▾'}
 										</button>
 									</div>
+								</div>
+
+								{#if showMoreFormats}
+									<div
+										class="mt-2.5 space-y-2 rounded-xl border border-slate-100 bg-slate-50/70 p-2.5"
+									>
+										<div class="flex flex-wrap items-center gap-1.5">
+											<button
+												type="button"
+												disabled={effectiveExportScope === 'batch'
+													? doneCount === 0
+													: !activeItem.text}
+												onclick={() => exportFormat('md')}
+												class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+											>
+												Markdown (.md)
+											</button>
+											<button
+												type="button"
+												disabled={doneCount === 0 && activeItem.status !== 'done'}
+												onclick={() => exportFormat('json')}
+												class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+											>
+												JSON (.json)
+											</button>
+											<button
+												type="button"
+												disabled={!activeItem.tsv || effectiveExportScope === 'batch'}
+												onclick={() => exportFormat('tsv')}
+												class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+											>
+												TSV (.tsv)
+											</button>
+											<button
+												type="button"
+												disabled={!activeItem.hocr || effectiveExportScope === 'batch'}
+												onclick={() => exportFormat('hocr')}
+												class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+											>
+												hOCR (.hocr)
+											</button>
+										</div>
+										{#if pdfExportDisabledReason}
+											<p class="text-[11px] text-slate-500">
+												Searchable .PDF: {pdfExportDisabledReason}
+											</p>
+										{/if}
+									</div>
 								{/if}
-							</div>
-
-							<!-- Primary Export Actions -->
-							<div class="mt-3 flex flex-wrap gap-2">
-								<button
-									type="button"
-									disabled={effectiveExportScope === 'batch' ? doneCount === 0 : !activeItem.text}
-									onclick={() => handleCopyOutput('export-copy')}
-									class="cursor-pointer rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
-								>
-									{copiedKey === 'export-copy' ? '✓ Copied Text' : 'Copy Text'}
-								</button>
-								<button
-									type="button"
-									disabled={effectiveExportScope === 'batch' ? doneCount === 0 : !activeItem.text}
-									onclick={() => exportFormat('txt')}
-									class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-								>
-									Download .TXT
-								</button>
-								<button
-									type="button"
-									disabled={!activeItem.pdfBytes || effectiveExportScope === 'batch'}
-									onclick={() => exportFormat('pdf')}
-									title="Download PDF with an invisible selectable text layer"
-									class="cursor-pointer rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40"
-								>
-									Searchable .PDF
-								</button>
-							</div>
-
-							<!-- Secondary Formats -->
-							<div class="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
-								<span class="mr-1 text-[10px] font-medium text-slate-400">More formats:</span>
-								<button
-									type="button"
-									disabled={effectiveExportScope === 'batch' ? doneCount === 0 : !activeItem.text}
-									onclick={() => exportFormat('md')}
-									class="cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
-								>
-									.MD
-								</button>
-								<button
-									type="button"
-									disabled={doneCount === 0 && activeItem.status !== 'done'}
-									onclick={() => exportFormat('json')}
-									class="cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
-								>
-									.JSON
-								</button>
-								<button
-									type="button"
-									disabled={!activeItem.tsv || effectiveExportScope === 'batch'}
-									onclick={() => exportFormat('tsv')}
-									class="cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
-								>
-									.TSV
-								</button>
-								<button
-									type="button"
-									disabled={!activeItem.hocr || effectiveExportScope === 'batch'}
-									onclick={() => exportFormat('hocr')}
-									class="cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
-								>
-									.hOCR
-								</button>
 							</div>
 						</section>
 					</div>
@@ -2191,7 +2525,9 @@
 		aria-live="polite"
 		class="fixed right-4 bottom-4 z-40 flex max-w-sm items-center gap-3 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-xs font-medium text-slate-800 shadow-lg ring-1 ring-slate-900/5"
 	>
-		<span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[11px] font-bold text-emerald-700">
+		<span
+			class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[11px] font-bold text-emerald-700"
+		>
 			✓
 		</span>
 		<span class="flex-1 leading-snug">{statusMessage}</span>
@@ -2310,7 +2646,9 @@
 			class="relative z-10 w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
 		>
 			<div class="flex items-start gap-3">
-				<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-600">
+				<div
+					class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-600"
+				>
 					<svg
 						xmlns="http://www.w3.org/2000/svg"
 						viewBox="0 0 24 24"
