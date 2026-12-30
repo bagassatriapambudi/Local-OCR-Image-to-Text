@@ -595,7 +595,7 @@
 		activeId = null;
 		cropMode = false;
 		showOriginal = false;
-		showAdvancedControls = false;
+		showAdvancedControls = true;
 		showMoreFormats = false;
 		controlTab = 'enhance';
 		resultTab = 'editor';
