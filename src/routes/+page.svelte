@@ -88,7 +88,7 @@
 	let resultTab = $state<ResultTab>('editor');
 	let exportScope = $state<ExportScope>('current');
 	let mobileView = $state<MobileView>('preview');
-	let showAdvancedControls = $state(false);
+	let showAdvancedControls = $state(true);
 	let showMoreFormats = $state(false);
 	let showBoxes = $state(true);
 	let showOriginal = $state(false);
@@ -595,7 +595,7 @@
 		activeId = null;
 		cropMode = false;
 		showOriginal = false;
-		showAdvancedControls = true;
+		showAdvancedControls = false;
 		showMoreFormats = false;
 		controlTab = 'enhance';
 		resultTab = 'editor';
