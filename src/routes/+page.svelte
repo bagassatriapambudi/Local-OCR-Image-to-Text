@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import CameraModal from '../lib/components/CameraModal.svelte';
@@ -302,10 +302,6 @@
 				return 'Image';
 		}
 	}
-
-	onMount(() => {
-		showAdvancedControls = window.matchMedia('(min-width: 1024px)').matches;
-	});
 
 	onDestroy(() => {
 		if (toastTimer) clearTimeout(toastTimer);
