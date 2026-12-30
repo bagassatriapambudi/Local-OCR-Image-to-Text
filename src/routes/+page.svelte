@@ -86,7 +86,7 @@
 	let controlTab = $state<ControlTab>('enhance');
 	let resultTab = $state<ResultTab>('editor');
 	let exportScope = $state<ExportScope>('current');
-	let showAdvancedControls = $state(true);
+	let showAdvancedControls = $state(false);
 	let showMoreFormats = $state(false);
 	let showBoxes = $state(true);
 	let showOriginal = $state(false);
